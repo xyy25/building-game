@@ -1,0 +1,33 @@
+{
+  "unit": {
+    "name": "memory_project_bywzoz",
+    "version": 1
+  },
+  "global": null,
+  "tables": {
+    "blocks": {
+      "c6f34ebb-b5dd-4cba-a4f6-6e56297b88f0": {
+        "namespace": "project",
+        "status": "approved",
+        "injected": false,
+        "quarantined": false,
+        "source": "agent",
+        "content": "Building Game 采用 Unity 默认 Y-up / XZ 水平面（用户已纠正早先的 +Z-up 说法）：可操作格位于 y=0，格中心为 (x+0.5, y, z+0.5)，角色根节点脚底在 y=0，相机子节点局部坐标 (0,1,0)、眼高 y=1。可操作距离用相机中心射线起点到 y=0 平面交点（沿射线长度/欧氏距离）判断；玩家允许走出地图，操作距离仅筛选黄色的待操作格，选中后离开距离 HUD 仍可操作。第一版实玩每格只允许一个建筑；多个建筑仅预留兼容的数据结构。",
+        "keywords": [
+          "building game",
+          "unity",
+          "坐标约定",
+          "xz 平面",
+          "y-up",
+          "相机",
+          "操作距离",
+          "格中心",
+          "建筑上限"
+        ],
+        "createdAt": 1797872960749,
+        "updatedAt": 1797874692801,
+        "topic": "约定"
+      }
+    }
+  }
+}
