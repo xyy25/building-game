@@ -10,7 +10,7 @@
 
 初始画面：
 
-![初始画面](Docs/Screenshots/01-start.png)
+![初始画面](docs/Screenshots/01-start.png)
 
 ## 操作
 
@@ -23,7 +23,7 @@
 
 选中格与待操作格可以同时存在，红色和黄色线框分别显示：
 
-![选中格与待操作格](Docs/Screenshots/02-selection-and-target.png)
+![选中格与待操作格](docs/Screenshots/02-selection-and-target.png)
 
 ## 规则摘要
 
@@ -37,11 +37,11 @@
 
 建筑状态与拆除按钮：
 
-![建造状态](Docs/Screenshots/03-built.png)
+![建造状态](docs/Screenshots/03-built.png)
 
 菜单弹窗固定居中，只有一个“重置游戏”选单；右上角的 `×` 只关闭菜单：
 
-![菜单弹窗](Docs/Screenshots/04-menu.png)
+![菜单弹窗](docs/Screenshots/04-menu.png)
 
 ## 全局配置
 
