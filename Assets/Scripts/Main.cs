@@ -37,6 +37,8 @@ public class Main : MonoBehaviour
     private bool _webglLockRequestPending;
     private float _webglLockRequestTime;
     private int _webglSkipInputFrame = -1;
+    private bool _webglPointerLocked;
+    private float _webglLookResumeTime;
 
     public GameConfig Config => _runConfig != null ? _runConfig : config;
     public int Width => Config.Width;
@@ -123,14 +125,16 @@ public class Main : MonoBehaviour
         if (IsWebGLPlayer())
         {
             // 刚点击开始/继续的这一帧不读取视角轴，也不把这次点击当作世界操作。
-            if (_webglSkipInputFrame == Time.frameCount)
+            if (Time.frameCount <= _webglSkipInputFrame)
             {
                 _pendingCell = null;
                 RefreshPresentation();
                 return;
             }
 
-            if (Cursor.lockState != CursorLockMode.Locked)
+            // Unity 的 Cursor.lockState 在浏览器拒绝请求时可能仍显示 Locked；
+            // 因此 WebGL 下以模板 pointerlockchange/error 回传的状态为准。
+            if (!_webglPointerLocked)
             {
                 if (!_webglLockRequestPending)
                 {
@@ -151,6 +155,14 @@ public class Main : MonoBehaviour
             }
 
             _webglLockRequestPending = false;
+
+            // 锁定切换后短暂等待，避免浏览器把指针归中产生的鼠标增量带动视角。
+            if (Time.unscaledTime < _webglLookResumeTime)
+            {
+                _pendingCell = null;
+                RefreshPresentation();
+                return;
+            }
         }
 
         ApplyCursor(false);
@@ -174,7 +186,7 @@ public class Main : MonoBehaviour
     private static void ConfigureWebGLCursorMode()
     {
 #if UNITY_WEBGL && !UNITY_EDITOR
-        // 让 Unity 的 Cursor.lockState 与浏览器实际状态同步；按 Esc 释放后我们才能检测到。
+        // 不再依赖 Unity 内部的 sticky 锁定；锁定状态由模板事件通知 Main。
         if (IsWebGLPlayer()) WebGLInput.stickyCursorLock = false;
 #endif
     }
@@ -185,9 +197,11 @@ public class Main : MonoBehaviour
         if (!_initialized || !_webglGateVisible || !IsWebGLPlayer()) return;
 
         _webglGateVisible = false;
+        _webglPointerLocked = false;
         _webglLockRequestPending = true;
         _webglLockRequestTime = Time.unscaledTime;
-        _webglSkipInputFrame = Time.frameCount;
+        _webglSkipInputFrame = Time.frameCount + 1;
+        _webglLookResumeTime = 0f;
         _pendingCell = null;
         if (hud != null) hud.SetWebGLStartGate(false, false);
         ApplyCursor(false);
@@ -197,12 +211,42 @@ public class Main : MonoBehaviour
     private void ShowWebGLGate(bool resume)
     {
         _webglGateVisible = true;
+        _webglPointerLocked = false;
+        _webglLookResumeTime = 0f;
         _webglLockRequestPending = false;
         _pendingCell = null;
         _altHeld = false;
         if (hud != null) hud.SetWebGLStartGate(true, resume);
         ApplyCursor(true);
         RefreshPresentation();
+    }
+
+    // 以下三个方法由 WebGL 模板的 pointerlockchange / pointerlockerror 通过 SendMessage 调用。
+    [UnityEngine.Scripting.Preserve]
+    public void OnWebGLPointerLockAcquired()
+    {
+        if (!IsWebGLPlayer()) return;
+        _webglPointerLocked = true;
+        _webglLockRequestPending = false;
+        _webglLookResumeTime = Time.unscaledTime + 0.15f;
+    }
+
+    [UnityEngine.Scripting.Preserve]
+    public void OnWebGLPointerLockLost()
+    {
+        if (!IsWebGLPlayer()) return;
+        _webglPointerLocked = false;
+        _webglLockRequestPending = false;
+        if (!_webglGateVisible && !_menuOpen && !_altHeld) ShowWebGLGate(true);
+    }
+
+    [UnityEngine.Scripting.Preserve]
+    public void OnWebGLPointerLockFailed()
+    {
+        if (!IsWebGLPlayer()) return;
+        _webglPointerLocked = false;
+        _webglLockRequestPending = false;
+        if (!_webglGateVisible && !_menuOpen && !_altHeld) ShowWebGLGate(true);
     }
 
     private Vector2Int? FindPendingCell()
@@ -396,6 +440,8 @@ public class Main : MonoBehaviour
         {
             _altHeld = false;
             _webglGateVisible = true;
+            _webglPointerLocked = false;
+            _webglLookResumeTime = 0f;
             _webglLockRequestPending = false;
             if (hud != null) hud.SetWebGLStartGate(true, false);
             ApplyCursor(true);
@@ -403,6 +449,7 @@ public class Main : MonoBehaviour
         else
         {
             _webglGateVisible = false;
+            _webglPointerLocked = false;
             _webglLockRequestPending = false;
             ApplyCursor(_altHeld);
         }
@@ -499,7 +546,7 @@ public class Main : MonoBehaviour
 
     private void OnApplicationFocus(bool hasFocus)
     {
-        if (hasFocus && _initialized && !_menuOpen && !_altHeld && !_webglGateVisible)
+        if (!IsWebGLPlayer() && hasFocus && _initialized && !_menuOpen && !_altHeld && !_webglGateVisible)
             ApplyCursor(false);
     }
 

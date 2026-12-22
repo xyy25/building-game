@@ -73,17 +73,50 @@
 
 `CellOutline.prefab` 是只有 12 条边线的 1×1×1 空心立方体，由两个 `LineRenderer` 实例分别应用红色与黄色材质。同一格既是选中格又是待操作格时只显示黄色。
 
-## WebGL 发布准备
+## WebGL 构建与手动重新构建
 
-WebGL 访问限制相关的适配已提前完成，但尚未执行实际 WebGL 构建，当前也没有生成 `Builds/WebGL` 产物。
+已成功生成静态网页包到 `Builds/WebGL/`：入口 `index.html`，资源位于 `Build/`（`WebGL.loader.js`、`WebGL.data.unityweb`、`WebGL.framework.js.unityweb`、`WebGL.wasm.unityweb`），构建报告为 `Succeeded`，约 7.1 MB。**只修改源码不会自动更新这个目录，必须重新构建。**
 
 - **内置字库**：`Assets/Resources/Fonts/NotoSansSC-Regular.ttf` 与 `NotoSansSC-Bold.ttf` 是 Noto Sans SC 的静态字重子集（SIL OFL 1.1，许可见 `OFL-NotoSansSC.txt`）。`GameHud` 通过 Resources 加载它们，不再调用 `Font.CreateDynamicFontFromOSFont`；浏览器中没有系统字体也不会丢字。
-- **WebGL 点击门控**：WebGL 构建启动时先显示“点击开始游戏”遮罩，只有在用户按下遮罩后才请求鼠标锁定。浏览器按 Esc 或鼠标锁定未被授予时，会显示“点击画面继续”；按住 Alt 解锁、松开重新锁定仍保留，若浏览器拒绝无手势的重锁则同样回退到点击继续。该逻辑只在实际 WebGL 平台启用，Editor / Windows 原流程不变。
-- **浏览器输入拦截**：自定义模板 `Assets/WebGLTemplates/BuildingGame/index.html` 在画布区域阻止右键上下文菜单，并阻止 Alt 激活浏览器菜单；它同时提供全视口画布和中文加载页。
+- **WebGL 点击门控**：WebGL 构建启动时先显示“点击开始游戏”遮罩，只有在用户按下遮罩后才请求鼠标锁定。模板监听 `pointerlockchange` / `pointerlockerror` 并通过 `SendMessage` 通知 `Main`，因此浏览器拒绝锁定或按 Esc 释放时会显示“点击画面继续”，不会误以为已锁定。按住 Alt 解锁、松开重新锁定仍保留；若浏览器拒绝无手势的重锁则回退到点击继续。该逻辑只在实际 WebGL 平台启用，Editor / Windows 原流程不变。
+- **浏览器输入拦截**：自定义模板 `Assets/WebGLTemplates/BuildingGame/index.html` 在画布区域阻止右键上下文菜单，并阻止 Alt 激活浏览器菜单；它同时提供全视口画布、中文加载页和内联 favicon。
 - **发布设置**：`PlayerSettings.WebGL.compressionFormat = Gzip`、`decompressionFallback = true`、`dataCaching = true`、`threadsSupport = false`、`template = PROJECT:BuildingGame`。
-- **Editor 工具**：`Assets/Editor/BuildingGameBuild.cs` 提供菜单 **Tools > Building Game > Configure WebGL Settings** 和 **Build WebGL**。构建动作会保存场景、确认 `MainScene` 在 Build Settings、切到 WebGL、清理 `Builds/WebGL` 后调用 `BuildPipeline.BuildPlayer`，并检查 `BuildReport` 是否为成功。
+- **Editor 工具**：`Assets/Editor/BuildingGameBuild.cs` 提供 **Tools > Building Game > Configure WebGL Settings** 和 **Build WebGL**。
 
-实际构建完成后，应对 `Builds/WebGL` 目录启动 HTTP 静态服务器（不能直接 `file://` 打开），再在桌面 Chrome / Edge 中验证中文、右键、Alt 和光标锁定流程。
+### 改代码后手动重新构建（完整步骤）
+
+1. 回到 Unity 编辑器并保存所有改动（`Ctrl+S`）。确保当前不在 Play Mode；如果在 Play Mode，先点击 Play 按钮停止。若静态服务器正在运行，最好先停止，避免重建时文件占用或浏览器继续读取旧文件。
+2. 等待脚本编译和域重载结束，确认 Console 没有编译错误。如果控制台有错误，先修复再继续。
+3. 确认当前平台是 WebGL：`File > Build Settings` 中选 **WebGL**；若旁边有 **Switch Platform**，点击并等待重新编译完成。项目必须安装 2022.3.62f3c1 对应的 WebGL Build Support（本机已安装）。
+4. 确认 `Scenes In Build` 中只有/至少 `Assets/Scenes/MainScene.unity` 已勾选；并确认 `Main` 组件 Inspector 中已保存的配置就是期望的开局默认值。**场景里保存的序列化值优先于 C# 字段默认值**。
+5. 最简单的方式：执行菜单 **Tools > Building Game > Build WebGL**。它会自动：
+   - 应用 WebGL 设置（Gzip、DecompressionFallback=true、DataCaching=true、Threads=false、Exception=ExplicitlyThrownExceptionsOnly、模板=PROJECT:BuildingGame）；
+   - 保存打开的场景、确保 MainScene 在 Build Settings；
+   - 需要时切换到 WebGL 目标；
+   - **清空并重建** `Builds/WebGL`；
+   - 调用 `BuildPipeline.BuildPlayer` 并检查 `BuildReport`。
+6. 等待构建结束，看到 Console 出现 `[BuildingGame] WebGL 构建成功：Succeeded` 才表示完成。若通过脚本调用时 MCP 超时，Unity 可能仍在后台构建，请先查看 Console 和 `Builds/WebGL` 文件是否在写入，不要立即重复触发构建。
+7. 如不使用菜单工具，纯手动路线也要设置：`Project Settings > Player > WebGL` 的 Compression Format=`Gzip`、Decompression Fallback=`true`、Data Caching=`true`、Threads Support=`false`；`Resolution and Presentation` 选择自定义模板 **BuildingGame**；然后从 Build Settings 构建到 `Builds/WebGL`。手动构建不会自动清理旧目录，建议先删除旧输出。
+8. 重新用静态 HTTP 服务启动 `Builds/WebGL`（不能直接 `file://` 打开）：
+   ```text
+   python -m http.server 8765 --bind 127.0.0.1 --directory "G:/codes/unity projects/Building Game/Builds/WebGL"
+   ```
+   浏览器打开 `http://127.0.0.1:8765/`；保持窗口前台、按 `Ctrl+F5` 强制刷新。若仍看到旧版本，关闭该页再打开、用无痕窗口，或在源站清理缓存。
+9. 用真人鼠标点击“点击开始游戏”。验证中文、金币栏、左键选中、右键快速建造、按住 Alt 后点击 HUD、菜单与重置。Pointer Lock 需要真实用户手势：如果仍显示“点击画面继续”，请先在前台直接点击游戏画面一次，并确认页面没有被不带 `allow=pointer-lock` 的 iframe 嵌入。
+
+### 手动重建注意事项
+
+- **不要直接改 `Builds/WebGL/index.html` 或 `Build/` 中的文件**：它们会在下次构建时被清理覆盖。所有改动应改 `Assets/WebGLTemplates/BuildingGame/index.html` 或代码后再构建。
+- **新增/修改中文界面文案时检查字库子集**：当前字体只包含脚本中实际出现的字符。出现 tofu 方块时，需把新字符补进字体子集或换成完整 Noto Sans SC 字体文件，再重建。
+- 修改 `GameConfig` 的字段默认值不会自动覆盖场景对象 `GameRoot/Main` 已保存的配置；请改 Inspector 并保存。`Rebuild Scene Setup` 会把配置恢复为默认值，不要误把它当作普通构建。
+- `BuildWebGL` 会先删除 `Builds/WebGL`。不要在该目录中放 `CNAME`、README 或唯一的自定义文件；应放在外部或构建后重新设置。
+- 不要在 Play Mode、正在编译/导入资源、或 Console 有编译错误时构建；会得到失败或旧的包。
+- `BuildWebGL` 需要 WebGL Build Support。输出在 `Assets` 外更合适；不要把 `Builds/WebGL` 移进 `Assets`。
+- WebGL 的 `Gzip + DecompressionFallback=true` 让普通静态服务器也能加载；若改用 Brotli 或关闭回退，必须配置服务器正确的 `Content-Encoding` / `application/wasm` 响应头。
+- 修改源码、场景、Prefab、模板或字体后，都必须重新点击 Build WebGL，再刷新浏览器验证。
+- 如果 Console 出现 Chrome 的 `WebGL: INVALID_ENUM: getInternalformatParameter` 或初始 `AudioContext was not allowed to start`（用户点击前），这是 Unity WebGL/浏览器自动播放限制产生的非致命告警；页面加载、字体、点击和玩法不受影响。
+
+
 
 ## 主要文件
 
@@ -116,3 +149,6 @@ WebGL 访问限制相关的适配已提前完成，但尚未执行实际 WebGL �
 - 重置：清空建筑、金币回到 180、玩家回到出生格、视角回到初始俯角、Ground 恢复、菜单/选中/HUD 隐藏、鼠标重新锁定。
 - Ground 动态计算：将地图改为 4×3 并重置后，Ground 位置为 `(2,0,1.5)`、缩放为 `(0.4,1,0.3)`、包围盒尺寸为 4×3。
 - 内置字体回归：Editor 下两个字体资源可加载，HUD 文本使用 NotoSansSC-Regular / NotoSansSC-Bold；选中、建造、重置流程正常，且 WebGL 点击门控不会在 Editor 中显示。
+- WebGL 静态包：`Builds/WebGL` 构建报告为 `Succeeded`、约 7.1 MB；页面经本地 HTTP 服务器加载，字体/金币/HUD 正常，资源请求均为 200/304 且无未捕获脚本错误。
+- WebGL 操作回归（自动化浏览器）：失败 Pointer Lock 后正确回退到“点击画面继续”；用模拟成功回调进入游戏后，左键选中（HUD 显示坐标 (0,0,1)、未占用）、右键建造（180→120）、Alt 后点击 HUD 拆除（120→150）、打开菜单、点击 × 关闭、重置回 180 并回到“点击开始游戏”，以及 W 键移动均正常。
+- WebGL 限制：本次自动化 Chrome 页面禁用/不承认 Pointer Lock 的真实用户手势，因此真实浏览器点击后的“锁定成功”需要用户用实体鼠标手动确认。模板已监听 pointerlockchange/error 与未处理 Promise，失败会安全显示点击继续而不是卡住。
