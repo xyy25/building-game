@@ -94,7 +94,11 @@ public class Main : MonoBehaviour
 
         // 配置只决定开局与重置时的状态；运行中的临时 Inspector 修改不影响本次重置快照。
         _runConfig = config.Clone();
+        if (IsWebGLPlayer())
+            WebGLConfigOverrides.ApplyFromUrl(_runConfig, Application.absoluteURL);
         _runConfig.Sanitize();
+        if (IsWebGLPlayer())
+            WebGLConfigOverrides.LogEffectiveConfig(_runConfig);
 
         ResolveSceneReferences();
         if (!ValidateSetup()) return;

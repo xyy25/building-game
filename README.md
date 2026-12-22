@@ -73,9 +73,28 @@
 
 `CellOutline.prefab` 是只有 12 条边线的 1×1×1 空心立方体，由两个 `LineRenderer` 实例分别应用红色与黄色材质。同一格既是选中格又是待操作格时只显示黄色。
 
+## WebGL URL 初始配置
+
+仅 WebGL 构建会在启动时读取当前页面地址的 Query 参数，并覆盖运行期配置快照 `_runConfig`。不会修改 Inspector 的序列化值，Editor / Windows 不读取这些参数。未指定或非法的字段保留 Inspector 值；Reset 后仍沿用本次 URL 配置。参数名区分大小写：
+
+| 参数 | 格式 | 说明 |
+| --- | --- | --- |
+| `MapSize` | 两个整数，如 `4,4` | 地图 X、Z 方向可操作格数，每维 1～256 |
+| `PlayerSpawnCell` | 两个整数，如 `1,2` | 出生格 X、Z，坐标必须在最终地图范围内 |
+| `InitialCoins` | 整数 | 初始金币，1～1000000000 |
+| `BuildCost` | 整数 | 单次建造成本，0～1000000000 |
+| `DemolishRefund` | 整数 | 单次拆除返还，0～1000000000 |
+| `OperationRange` | 小数 | 可操作距离，0～100000 的有限浮点数 |
+
+示例：`http://127.0.0.1:8765/?MapSize=4,4&InitialCoins=120` 会得到 `MapSize=(4,4)`、`InitialCoins=120`；`PlayerSpawnCell`、`BuildCost`、`DemolishRefund`、`OperationRange` 保持 Inspector 当前值。若 Inspector 出生点在缩小后的地图范围外，统一 `Sanitize()` 会把它夹到新地图边界。
+
+解析失败的字段（格式错误、维度数量不对、数值越界、出生格超出最终地图）只在 Console 记录警告并忽略该字段；未知参数忽略；同一参数重复出现时只采用第一次的值。向量两个维度分别解析，浮点数使用小数点与不受区域设置影响的格式。WebGL 启动时会在浏览器 Console 输出 `[BuildingGame] 已应用 WebGL URL 配置覆盖：...` 与 `[BuildingGame] WebGL 生效初始配置：...`，便于核对。
+
 ## WebGL 构建与手动重新构建
 
 已成功生成静态网页包到 `Builds/WebGL/`：入口 `index.html`，资源位于 `Build/`（`WebGL.loader.js`、`WebGL.data.unityweb`、`WebGL.framework.js.unityweb`、`WebGL.wasm.unityweb`），构建报告为 `Succeeded`，约 7.1 MB。**只修改源码不会自动更新这个目录，必须重新构建。**
+
+`docs/` 保存已发布的静态网页副本（含 `docs/Screenshots/` 说明截图）。更新发布副本时，将 `Builds/WebGL/index.html` 与 `Builds/WebGL/Build/` 同步到 `docs/`，并保留 `docs/Screenshots/`。
 
 - **内置字库**：`Assets/Resources/Fonts/NotoSansSC-Regular.ttf` 与 `NotoSansSC-Bold.ttf` 是 Noto Sans SC 的静态字重子集（SIL OFL 1.1，许可见 `OFL-NotoSansSC.txt`）。`GameHud` 通过 Resources 加载它们，不再调用 `Font.CreateDynamicFontFromOSFont`；浏览器中没有系统字体也不会丢字。
 - **WebGL 点击门控**：WebGL 构建启动时先显示“点击开始游戏”遮罩，只有在用户点击遮罩后才请求鼠标锁定。模板监听 `pointerlockchange` / `pointerlockerror` 并通过 `SendMessage` 通知 `Main`；浏览器拒绝锁定、游玩中实际丢锁、或重置时会显示对应门控。Pointer Lock 的请求和释放由模板 JS 发起，C# 通过 `Assets/Plugins/WebGL/BuildingGamePointerLock.jslib` 调用，不再在 `Update` 中设置 `Cursor.lockState`，也不依赖 Emscripten 的延迟事件队列。
@@ -122,6 +141,7 @@
 ## 主要文件
 
 - `Assets/Scripts/Main.cs`：场景编排、输入、状态刷新、重置。
+- `Assets/Scripts/WebGLConfigOverrides.cs`：WebGL URL Query 配置解析、校验与覆盖日志。
 - `Assets/Scripts/GameConfig.cs`：可在 Inspector 编辑并校验的全局配置。
 - `Assets/Scripts/GridGameState.cs`：金币与占用/建筑数量的纯逻辑状态。
 - `Assets/Scripts/CellTargeting.cs`：中心射线与 `y=0` 平面的求交判定。
@@ -152,6 +172,7 @@
 - Ground 动态计算：将地图改为 4×3 并重置后，Ground 位置为 `(2,0,1.5)`、缩放为 `(0.4,1,0.3)`、包围盒尺寸为 4×3。
 - 内置字体回归：Editor 下两个字体资源可加载，HUD 文本使用 NotoSansSC-Regular / NotoSansSC-Bold；选中、建造、重置流程正常，且 WebGL 点击门控不会在 Editor 中显示。
 - WebGL 静态包：`Builds/WebGL` 构建报告为 `Succeeded`、约 7.1 MB；页面经本地 HTTP 服务器加载，字体/金币/HUD 正常，资源请求均为 200/304 且无未捕获脚本错误。
+- WebGL URL 配置回归：解析器用例覆盖示例、全字段、无 Query、非法/越界参数、编码逗号、出生格越界、缩小地图后的边界处理、重复参数和未知参数。网页实测 `?MapSize=4,4&InitialCoins=120` 时 Console 输出生效配置 `MapSize=(4,4), PlayerSpawnCell=(0,0), InitialCoins=120, BuildCost=60, DemolishRefund=30, OperationRange=3`，画面金币为 120 且地面变为 4×4；不带配置参数的对照 URL 输出 Inspector 基线 `MapSize=(2,2), InitialCoins=180`，其余字段不变。
 - WebGL 状态回归（`chrome-devtools-mcp` 页面，成功事件边界使用测试桩）：真实请求被拒时安全保持“点击开始游戏”门控且可重新点击；用测试桩模拟指针锁定成功后，左键选中（HUD 显示坐标 (0,0,1)、未占用）、右键建造（180→120）、Alt 后点击 HUD 拆除（120→150）、打开菜单、点击 × 关闭（发起一次新的锁定请求）、重置回 180 并回到“点击开始游戏”均正常。等待恢复时点击 HUD 菜单按钮不会误触发重锁。
 - WebGL Alt 回归（独立有窗口 Chrome，CDP 真实输入）：点击“点击开始游戏”后 `document.pointerLockElement` 确认为 `unity-canvas`；另一个用浏览器用户手势取得真实锁定的用例中，按住 Alt 后 `pointerLockElement` 变为 `null`，松开 Alt 1.5 秒并移动鼠标后仍为 `null` 且未调用请求函数，画面不显示全屏门控，只显示底部金色提示；再点击游戏画面后 `pointerLockElement` 重新变为 `unity-canvas`，请求函数恰好被调用 1 次，无 Pointer Lock 失败告警或未捕获异常。
 - WebGL 失败与限制：`chrome-devtools-mcp` 页面仍拒绝 Pointer Lock（`WrongDocumentError`）；该页面中的真实失败会保持点击门控并允许再次点击，模板捕获了 Promise 拒绝且没有未捕获异常。独立有窗口 Chrome 的成功测试见上一条。不同浏览器或禁用 Pointer Lock 的 iframe 仍会显示点击门控。
