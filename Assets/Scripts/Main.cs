@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 /// <summary>
 /// 放置玩法的场景编排入口：初始化、输入、建筑实例、视线状态以及重置。
@@ -7,6 +8,14 @@ using UnityEngine;
 public class Main : MonoBehaviour
 {
     private const float WebGLLockGraceSeconds = 0.6f;
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+    [System.Runtime.InteropServices.DllImport("__Internal")]
+    private static extern void BuildingGameRequestPointerLock();
+
+    [System.Runtime.InteropServices.DllImport("__Internal")]
+    private static extern void BuildingGameExitPointerLock();
+#endif
 
     [Header("全局初始配置")]
     [SerializeField] private GameConfig config = new GameConfig();
@@ -39,6 +48,7 @@ public class Main : MonoBehaviour
     private int _webglSkipInputFrame = -1;
     private bool _webglPointerLocked;
     private float _webglLookResumeTime;
+    private bool _webglAwaitingResume;
 
     public GameConfig Config => _runConfig != null ? _runConfig : config;
     public int Width => Config.Width;
@@ -47,8 +57,9 @@ public class Main : MonoBehaviour
     public Vector2Int? SelectedCell => _selectedCell;
     public Vector2Int? PendingCell => _pendingCell;
     public bool IsMenuOpen => _menuOpen;
-    public bool IsCursorFree => _webglGateVisible || _menuOpen || _altHeld;
+    public bool IsCursorFree => _webglGateVisible || _webglAwaitingResume || _menuOpen || _altHeld;
     public bool IsWebGLStartGateVisible => _webglGateVisible;
+    public bool IsWebGLResumePending => _webglAwaitingResume;
     public bool HasSelectedCell => _selectedCell.HasValue;
     public bool CanBuildSelected => _state != null && _selectedCell.HasValue && _state.CanBuild(_selectedCell.Value);
     public bool CanDemolishSelected => _state != null && _selectedCell.HasValue && _state.CanDemolish(_selectedCell.Value);
@@ -102,6 +113,7 @@ public class Main : MonoBehaviour
 
         if (_webglGateVisible)
         {
+            CheckWebGLPointerLockTimeout();
             _altHeld = false;
             _pendingCell = null;
             ApplyCursor(true);
@@ -115,8 +127,11 @@ public class Main : MonoBehaviour
         if (cursorFree)
         {
             // 使用 HUD 或菜单时不从中心准星发起世界交互。
+            _webglAwaitingResume = false;
             _webglLockRequestPending = false;
+            ReleaseWebGLPointerLock();
             ApplyCursor(true);
+            if (hud != null) hud.SetWebGLResumePending(false);
             _pendingCell = null;
             RefreshPresentation();
             return;
@@ -132,29 +147,30 @@ public class Main : MonoBehaviour
                 return;
             }
 
-            // Unity 的 Cursor.lockState 在浏览器拒绝请求时可能仍显示 Locked；
-            // 因此 WebGL 下以模板 pointerlockchange/error 回传的状态为准。
+            // WebGL 下以模板 pointerlockchange/error 回传的状态为准。
             if (!_webglPointerLocked)
             {
-                if (!_webglLockRequestPending)
+                // Alt/菜单释放鼠标后，浏览器不允许仅凭 Update 自动重新锁定。
+                // 保持鼠标可用（不弹全屏门控），只显示非阻塞提示；点击画面时再请求。
+                _webglAwaitingResume = true;
+                if (CheckWebGLPointerLockTimeout()) return;
+                if (hud != null) hud.SetWebGLResumePending(!_webglLockRequestPending);
+                if (_webglLockRequestPending) return;
+
+                if (Input.GetMouseButtonDown(0) && !IsPointerOverUi())
                 {
-                    _webglLockRequestPending = true;
-                    _webglLockRequestTime = Time.unscaledTime;
-                    ApplyCursor(false);
-                }
-                else if (Time.unscaledTime - _webglLockRequestTime >= WebGLLockGraceSeconds)
-                {
-                    ShowWebGLGate(true);
-                    return;
+                    BeginWebGLPointerLockRequest();
+                    if (hud != null) hud.SetWebGLResumePending(false);
                 }
 
-                // 等浏览器真正授予鼠标锁定后，才继续视角与世界输入。
                 _pendingCell = null;
                 RefreshPresentation();
                 return;
             }
 
             _webglLockRequestPending = false;
+            _webglAwaitingResume = false;
+            if (hud != null) hud.SetWebGLResumePending(false);
 
             // 锁定切换后短暂等待，避免浏览器把指针归中产生的鼠标增量带动视角。
             if (Time.unscaledTime < _webglLookResumeTime)
@@ -183,6 +199,47 @@ public class Main : MonoBehaviour
         return Application.platform == RuntimePlatform.WebGLPlayer;
     }
 
+    private static bool IsPointerOverUi()
+    {
+        return EventSystem.current != null && EventSystem.current.IsPointerOverGameObject();
+    }
+
+    private void BeginWebGLPointerLockRequest()
+    {
+        if (!IsWebGLPlayer() || _webglLockRequestPending || _webglPointerLocked) return;
+
+        _webglLockRequestPending = true;
+        _webglLockRequestTime = Time.unscaledTime;
+        _webglSkipInputFrame = Time.frameCount + 1;
+#if UNITY_WEBGL && !UNITY_EDITOR
+        // 直接调用模板函数，绕开 Emscripten 的延迟队列，确保仍处在本次点击的激活窗口内。
+        BuildingGameRequestPointerLock();
+#endif
+    }
+
+    private bool CheckWebGLPointerLockTimeout()
+    {
+        if (!_webglLockRequestPending) return false;
+        if (Time.unscaledTime - _webglLockRequestTime < WebGLLockGraceSeconds) return false;
+
+        _webglLockRequestPending = false;
+        if (!_webglGateVisible) ShowWebGLGate(true);
+        return true;
+    }
+
+    private void ReleaseWebGLPointerLock()
+    {
+        if (!IsWebGLPlayer()) return;
+
+        _webglLockRequestPending = false;
+        if (!_webglPointerLocked) return;
+
+        _webglPointerLocked = false;
+#if UNITY_WEBGL && !UNITY_EDITOR
+        BuildingGameExitPointerLock();
+#endif
+    }
+
     private static void ConfigureWebGLCursorMode()
     {
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -195,16 +252,9 @@ public class Main : MonoBehaviour
     public void OnWebGLGatePointerDown()
     {
         if (!_initialized || !_webglGateVisible || !IsWebGLPlayer()) return;
+        if (_webglLockRequestPending) return;
 
-        _webglGateVisible = false;
-        _webglPointerLocked = false;
-        _webglLockRequestPending = true;
-        _webglLockRequestTime = Time.unscaledTime;
-        _webglSkipInputFrame = Time.frameCount + 1;
-        _webglLookResumeTime = 0f;
-        _pendingCell = null;
-        if (hud != null) hud.SetWebGLStartGate(false, false);
-        ApplyCursor(false);
+        BeginWebGLPointerLockRequest();
         RefreshPresentation();
     }
 
@@ -214,9 +264,11 @@ public class Main : MonoBehaviour
         _webglPointerLocked = false;
         _webglLookResumeTime = 0f;
         _webglLockRequestPending = false;
+        _webglAwaitingResume = false;
         _pendingCell = null;
         _altHeld = false;
         if (hud != null) hud.SetWebGLStartGate(true, resume);
+        if (hud != null) hud.SetWebGLResumePending(false);
         ApplyCursor(true);
         RefreshPresentation();
     }
@@ -228,7 +280,15 @@ public class Main : MonoBehaviour
         if (!IsWebGLPlayer()) return;
         _webglPointerLocked = true;
         _webglLockRequestPending = false;
+        _webglAwaitingResume = false;
+        _webglSkipInputFrame = Time.frameCount + 1;
         _webglLookResumeTime = Time.unscaledTime + 0.15f;
+        if (_webglGateVisible)
+        {
+            _webglGateVisible = false;
+            if (hud != null) hud.SetWebGLStartGate(false, false);
+        }
+        if (hud != null) hud.SetWebGLResumePending(false);
     }
 
     [UnityEngine.Scripting.Preserve]
@@ -237,13 +297,15 @@ public class Main : MonoBehaviour
         if (!IsWebGLPlayer()) return;
         _webglPointerLocked = false;
         _webglLockRequestPending = false;
-        if (!_webglGateVisible && !_menuOpen && !_altHeld) ShowWebGLGate(true);
+        if (!_webglGateVisible && !_menuOpen && !_altHeld && !_webglAwaitingResume) ShowWebGLGate(true);
     }
 
     [UnityEngine.Scripting.Preserve]
     public void OnWebGLPointerLockFailed()
     {
         if (!IsWebGLPlayer()) return;
+        // 只处理属于当前请求的失败；Alt 主动释放后的旧 Promise 拒绝不应再弹门控。
+        if (!_webglLockRequestPending && !_webglGateVisible) return;
         _webglPointerLocked = false;
         _webglLockRequestPending = false;
         if (!_webglGateVisible && !_menuOpen && !_altHeld) ShowWebGLGate(true);
@@ -279,6 +341,10 @@ public class Main : MonoBehaviour
 
     private void ApplyCursor(bool cursorFree)
     {
+        // WebGL 的 Pointer Lock 完全由模板负责；Update 里改 Cursor.lockState 既不能可靠取得锁定，
+        // 还会触发 Emscripten 延迟队列。
+        if (IsWebGLPlayer()) return;
+
         CursorLockMode target = cursorFree ? CursorLockMode.None : CursorLockMode.Locked;
         if (Cursor.lockState != target) Cursor.lockState = target;
         if (Cursor.visible != cursorFree) Cursor.visible = cursorFree;
@@ -398,8 +464,10 @@ public class Main : MonoBehaviour
     {
         if (!_initialized || _webglGateVisible) return;
         _menuOpen = true;
+        _webglAwaitingResume = false;
         _pendingCell = null;
         if (hud != null) hud.SetMenuVisible(true);
+        ReleaseWebGLPointerLock();
         ApplyCursor(true);
         RefreshPresentation();
     }
@@ -409,7 +477,19 @@ public class Main : MonoBehaviour
         if (!_initialized) return;
         _menuOpen = false;
         if (hud != null) hud.SetMenuVisible(false);
-        ApplyCursor(_altHeld);
+        if (IsWebGLPlayer())
+        {
+            if (!_altHeld && !_webglGateVisible)
+            {
+                // 关闭按钮本身就是用户手势；直接向模板申请锁定，避免落回 Update 的延迟队列。
+                _webglAwaitingResume = true;
+                BeginWebGLPointerLockRequest();
+            }
+        }
+        else
+        {
+            ApplyCursor(_altHeld);
+        }
         RefreshPresentation();
     }
 
@@ -438,12 +518,15 @@ public class Main : MonoBehaviour
 
         if (IsWebGLPlayer())
         {
+            ReleaseWebGLPointerLock();
             _altHeld = false;
             _webglGateVisible = true;
             _webglPointerLocked = false;
             _webglLookResumeTime = 0f;
             _webglLockRequestPending = false;
+            _webglAwaitingResume = false;
             if (hud != null) hud.SetWebGLStartGate(true, false);
+            if (hud != null) hud.SetWebGLResumePending(false);
             ApplyCursor(true);
         }
         else
@@ -451,6 +534,7 @@ public class Main : MonoBehaviour
             _webglGateVisible = false;
             _webglPointerLocked = false;
             _webglLockRequestPending = false;
+            _webglAwaitingResume = false;
             ApplyCursor(_altHeld);
         }
 

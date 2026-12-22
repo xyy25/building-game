@@ -47,6 +47,38 @@
         var progressFill = document.getElementById("progress-fill");
         var progressText = document.getElementById("progress-text");
         var loaderMessage = document.getElementById("loader-message");
+        var unityInstance = null;
+
+        function sendToUnity(methodName) {
+          if (unityInstance) unityInstance.SendMessage("GameRoot", methodName);
+        }
+
+        function handlePointerLockFailure(error) {
+          if (error) console.warn("Pointer Lock 请求失败:", error);
+          sendToUnity("OnWebGLPointerLockFailed");
+        }
+
+        // 由点击触发的 C# 分支直接调用，绕开 Emscripten 的延迟事件队列。
+        window.buildingGameRequestPointerLock = function () {
+          if (!unityInstance || document.pointerLockElement === canvas) return;
+          var request;
+          try {
+            canvas.focus();
+            request = canvas.requestPointerLock();
+          } catch (error) {
+            handlePointerLockFailure(error);
+            return;
+          }
+          if (request && typeof request.catch === "function") {
+            request.catch(handlePointerLockFailure);
+          }
+        };
+
+        window.buildingGameExitPointerLock = function () {
+          if (document.pointerLockElement === canvas && document.exitPointerLock) {
+            document.exitPointerLock();
+          }
+        };
 
         // 仅覆盖游戏舞台上的浏览器右键菜单，右键在游戏里用于快速建造。
         stage.addEventListener("contextmenu", function (event) {
@@ -86,21 +118,22 @@
           progressFill.style.width = percent + "%";
           progressText.textContent = "正在加载游戏… " + percent + "%";
         }).then(function (instance) {
+          unityInstance = instance;
           window.buildingGameUnity = instance;
           document.addEventListener("pointerlockchange", function () {
             if (document.pointerLockElement === canvas) {
-              instance.SendMessage("GameRoot", "OnWebGLPointerLockAcquired");
+              sendToUnity("OnWebGLPointerLockAcquired");
             } else {
-              instance.SendMessage("GameRoot", "OnWebGLPointerLockLost");
+              sendToUnity("OnWebGLPointerLockLost");
             }
           });
           document.addEventListener("pointerlockerror", function () {
-            instance.SendMessage("GameRoot", "OnWebGLPointerLockFailed");
+            sendToUnity("OnWebGLPointerLockFailed");
           });
           window.addEventListener("unhandledrejection", function (event) {
             if (event.reason && event.reason.name === "NotAllowedError") {
               event.preventDefault();
-              instance.SendMessage("GameRoot", "OnWebGLPointerLockFailed");
+              sendToUnity("OnWebGLPointerLockFailed");
             }
           });
           loading.classList.add("hidden");

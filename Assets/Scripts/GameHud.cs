@@ -9,6 +9,7 @@ using UnityEngine.UI;
 public sealed class GameHud : MonoBehaviour
 {
     private const string ControlHintText = "WASD 移动   ·   鼠标调整视角   ·   Alt 呼出鼠标   ·   左键选择   ·   右键快速建造";
+    private const string WebGLResumeHintText = "鼠标已释放，点击画面重新锁定并继续";
 
     private static readonly Color PanelColor = new Color32(15, 23, 33, 244);
     private static readonly Color ButtonNeutral = new Color32(39, 55, 72, 255);
@@ -42,6 +43,7 @@ public sealed class GameHud : MonoBehaviour
     private Text _demolishLabel;
     private Text _webglStartTitle;
     private Text _webglStartSubtitle;
+    private Text _controlHintText;
 
     private Button _menuButton;
     private Button _closeButton;
@@ -130,6 +132,17 @@ public sealed class GameHud : MonoBehaviour
         }
 
         if (_webglStartOverlay.activeSelf != visible) _webglStartOverlay.SetActive(visible);
+    }
+
+    /// <summary>非阻塞提示：WebGL 松开 Alt 后鼠标保持可用，点击画面才重新锁定。</summary>
+    public void SetWebGLResumePending(bool pending)
+    {
+        if (_controlHintText == null) return;
+
+        string text = pending ? WebGLResumeHintText : ControlHintText;
+        if (_controlHintText.text != text) _controlHintText.text = text;
+        Color color = pending ? GoldColor : SecondaryText;
+        if (_controlHintText.color != color) _controlHintText.color = color;
     }
 
     public void Refresh()
@@ -330,7 +343,7 @@ public sealed class GameHud : MonoBehaviour
 
         RectTransform label = NewRect("Label", bar);
         StretchFull(label);
-        AddText(label,
+        _controlHintText = AddText(label,
             ControlHintText,
             17, SecondaryText, TextAnchor.MiddleCenter);
     }

@@ -16,7 +16,7 @@
 
 - `W` `A` `S` `D`：相对当前朝向在 XZ 平面移动；Y 固定为 0，可以走出地图。
 - 移动鼠标：调整视角；俯仰限制在 -80° 到 80°。
-- 按住 `Alt`：解除鼠标锁定，可以点击 HUD；松开后重新锁定。
+- 按住 `Alt`：解除鼠标锁定，可以点击 HUD。Editor / Windows 松开后自动重新锁定；WebGL 松开后保持鼠标可用并暂停视角，底部提示会变为金色，点击游戏画面才重新锁定（点击 HUD 按钮不会误触发重锁）。
 - 鼠标左键：选中黄色待操作格；当前没有待操作格时取消选中。
 - 鼠标右键：若当前黄色待操作格未占用且金币足够，立即建造一个建筑。
 - 选中格离开可操作距离后仍然保留，HUD 按钮继续可用；可操作距离只用于判定黄色待操作格。
@@ -78,7 +78,8 @@
 已成功生成静态网页包到 `Builds/WebGL/`：入口 `index.html`，资源位于 `Build/`（`WebGL.loader.js`、`WebGL.data.unityweb`、`WebGL.framework.js.unityweb`、`WebGL.wasm.unityweb`），构建报告为 `Succeeded`，约 7.1 MB。**只修改源码不会自动更新这个目录，必须重新构建。**
 
 - **内置字库**：`Assets/Resources/Fonts/NotoSansSC-Regular.ttf` 与 `NotoSansSC-Bold.ttf` 是 Noto Sans SC 的静态字重子集（SIL OFL 1.1，许可见 `OFL-NotoSansSC.txt`）。`GameHud` 通过 Resources 加载它们，不再调用 `Font.CreateDynamicFontFromOSFont`；浏览器中没有系统字体也不会丢字。
-- **WebGL 点击门控**：WebGL 构建启动时先显示“点击开始游戏”遮罩，只有在用户按下遮罩后才请求鼠标锁定。模板监听 `pointerlockchange` / `pointerlockerror` 并通过 `SendMessage` 通知 `Main`，因此浏览器拒绝锁定或按 Esc 释放时会显示“点击画面继续”，不会误以为已锁定。按住 Alt 解锁、松开重新锁定仍保留；若浏览器拒绝无手势的重锁则回退到点击继续。该逻辑只在实际 WebGL 平台启用，Editor / Windows 原流程不变。
+- **WebGL 点击门控**：WebGL 构建启动时先显示“点击开始游戏”遮罩，只有在用户点击遮罩后才请求鼠标锁定。模板监听 `pointerlockchange` / `pointerlockerror` 并通过 `SendMessage` 通知 `Main`；浏览器拒绝锁定、游玩中实际丢锁、或重置时会显示对应门控。Pointer Lock 的请求和释放由模板 JS 发起，C# 通过 `Assets/Plugins/WebGL/BuildingGamePointerLock.jslib` 调用，不再在 `Update` 中设置 `Cursor.lockState`，也不依赖 Emscripten 的延迟事件队列。
+- **WebGL 下 Alt 松开后的行为**：松开 Alt 后不自动重锁、不启动 0.6 秒超时，也不弹全屏门控；鼠标保持可用、视角暂停，底部显示金色提示“鼠标已释放，点击画面重新锁定并继续”。只有左键点击非 HUD 的游戏画面才通过真实点击手势重新申请锁定；点击 HUD 按钮仍正常执行 HUD 操作。关闭菜单时“×”本身就是点击手势，会直接申请重锁。该逻辑只在实际 WebGL 平台启用，Editor / Windows 原流程不变。
 - **浏览器输入拦截**：自定义模板 `Assets/WebGLTemplates/BuildingGame/index.html` 在画布区域阻止右键上下文菜单，并阻止 Alt 激活浏览器菜单；它同时提供全视口画布、中文加载页和内联 favicon。
 - **发布设置**：`PlayerSettings.WebGL.compressionFormat = Gzip`、`decompressionFallback = true`、`dataCaching = true`、`threadsSupport = false`、`template = PROJECT:BuildingGame`。
 - **Editor 工具**：`Assets/Editor/BuildingGameBuild.cs` 提供 **Tools > Building Game > Configure WebGL Settings** 和 **Build WebGL**。
@@ -102,7 +103,7 @@
    python -m http.server 8765 --bind 127.0.0.1 --directory "G:/codes/unity projects/Building Game/Builds/WebGL"
    ```
    浏览器打开 `http://127.0.0.1:8765/`；保持窗口前台、按 `Ctrl+F5` 强制刷新。若仍看到旧版本，关闭该页再打开、用无痕窗口，或在源站清理缓存。
-9. 用真人鼠标点击“点击开始游戏”。验证中文、金币栏、左键选中、右键快速建造、按住 Alt 后点击 HUD、菜单与重置。Pointer Lock 需要真实用户手势：如果仍显示“点击画面继续”，请先在前台直接点击游戏画面一次，并确认页面没有被不带 `allow=pointer-lock` 的 iframe 嵌入。
+9. 用真人鼠标点击“点击开始游戏”。验证中文、金币栏、左键选中、右键快速建造、按住 Alt 后点击 HUD、松开 Alt 后移动鼠标不再弹全屏门控、点击游戏画面重新锁定，以及菜单与重置。Pointer Lock 需要真实用户手势：如果仍显示“点击画面继续”，请先在前台直接点击游戏画面一次，并确认页面没有被不带 `allow=pointer-lock` 的 iframe 嵌入。
 
 ### 手动重建注意事项
 
@@ -132,6 +133,7 @@
 - `Assets/Editor/BuildingGameBuild.cs`：WebGL 发布设置与构建入口。
 - `Assets/Resources/Fonts/`：内置 Noto Sans SC 字体子集、许可证及说明。
 - `Assets/WebGLTemplates/BuildingGame/`：静态网页模板。
+- `Assets/Plugins/WebGL/BuildingGamePointerLock.jslib`：C# 调用 WebGL 模板指针锁定函数的桥接插件。
 - `Assets/Prefabs/Building.prefab`、`Assets/Prefabs/CellOutline.prefab`。
 
 如需重建生成内容，关闭 Play Mode 后执行菜单 **Tools > Building Game > Rebuild Scene Setup**。该工具会重建生成的 Prefab/材质并将 `GameRoot` 配置恢复默认值。
@@ -150,5 +152,6 @@
 - Ground 动态计算：将地图改为 4×3 并重置后，Ground 位置为 `(2,0,1.5)`、缩放为 `(0.4,1,0.3)`、包围盒尺寸为 4×3。
 - 内置字体回归：Editor 下两个字体资源可加载，HUD 文本使用 NotoSansSC-Regular / NotoSansSC-Bold；选中、建造、重置流程正常，且 WebGL 点击门控不会在 Editor 中显示。
 - WebGL 静态包：`Builds/WebGL` 构建报告为 `Succeeded`、约 7.1 MB；页面经本地 HTTP 服务器加载，字体/金币/HUD 正常，资源请求均为 200/304 且无未捕获脚本错误。
-- WebGL 操作回归（自动化浏览器）：失败 Pointer Lock 后正确回退到“点击画面继续”；用模拟成功回调进入游戏后，左键选中（HUD 显示坐标 (0,0,1)、未占用）、右键建造（180→120）、Alt 后点击 HUD 拆除（120→150）、打开菜单、点击 × 关闭、重置回 180 并回到“点击开始游戏”，以及 W 键移动均正常。
-- WebGL 限制：本次自动化 Chrome 页面禁用/不承认 Pointer Lock 的真实用户手势，因此真实浏览器点击后的“锁定成功”需要用户用实体鼠标手动确认。模板已监听 pointerlockchange/error 与未处理 Promise，失败会安全显示点击继续而不是卡住。
+- WebGL 状态回归（`chrome-devtools-mcp` 页面，成功事件边界使用测试桩）：真实请求被拒时安全保持“点击开始游戏”门控且可重新点击；用测试桩模拟指针锁定成功后，左键选中（HUD 显示坐标 (0,0,1)、未占用）、右键建造（180→120）、Alt 后点击 HUD 拆除（120→150）、打开菜单、点击 × 关闭（发起一次新的锁定请求）、重置回 180 并回到“点击开始游戏”均正常。等待恢复时点击 HUD 菜单按钮不会误触发重锁。
+- WebGL Alt 回归（独立有窗口 Chrome，CDP 真实输入）：点击“点击开始游戏”后 `document.pointerLockElement` 确认为 `unity-canvas`；另一个用浏览器用户手势取得真实锁定的用例中，按住 Alt 后 `pointerLockElement` 变为 `null`，松开 Alt 1.5 秒并移动鼠标后仍为 `null` 且未调用请求函数，画面不显示全屏门控，只显示底部金色提示；再点击游戏画面后 `pointerLockElement` 重新变为 `unity-canvas`，请求函数恰好被调用 1 次，无 Pointer Lock 失败告警或未捕获异常。
+- WebGL 失败与限制：`chrome-devtools-mcp` 页面仍拒绝 Pointer Lock（`WrongDocumentError`）；该页面中的真实失败会保持点击门控并允许再次点击，模板捕获了 Promise 拒绝且没有未捕获异常。独立有窗口 Chrome 的成功测试见上一条。不同浏览器或禁用 Pointer Lock 的 iframe 仍会显示点击门控。
