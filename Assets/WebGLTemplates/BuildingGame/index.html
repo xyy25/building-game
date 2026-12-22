@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{{ PRODUCT_NAME }}} · 第一人称放置小游戏</title>
+    <style>
+      :root { color-scheme: dark; }
+      html, body { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; background: #0c151e; }
+      * { box-sizing: border-box; }
+      #unity-stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 38%, #203446 0%, #0c151e 72%); user-select: none; -webkit-user-select: none; overscroll-behavior: none; }
+      #unity-canvas { display: block; width: 100vw; height: 100vh; outline: none; background: #0d1722; }
+      #loading { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: rgba(10, 18, 27, 0.94); transition: opacity 0.25s ease; }
+      #loading.hidden { opacity: 0; pointer-events: none; }
+      .loader-card { width: min(460px, 80vw); padding: 32px 34px 28px; border-top: 4px solid #ffc554; background: rgba(20, 30, 42, 0.96); box-shadow: 0 18px 60px rgba(0, 0, 0, 0.38); text-align: center; }
+      .loader-title { margin: 0 0 8px; font: 700 30px/1.2 'Segoe UI', 'Microsoft YaHei', sans-serif; color: #eff4f9; letter-spacing: 0.04em; }
+      .loader-subtitle { margin: 0 0 24px; font: 16px/1.5 'Segoe UI', 'Microsoft YaHei', sans-serif; color: #9eafbe; }
+      #progress-track { width: 100%; height: 8px; overflow: hidden; background: #2b3643; }
+      #progress-fill { width: 0%; height: 100%; background: #ffc554; transition: width 0.12s linear; }
+      #progress-text { margin: 10px 0 0; font: 14px/1.4 'Segoe UI', 'Microsoft YaHei', sans-serif; color: #9eafbe; }
+      .loader-message { margin: 18px 0 0; font: 16px/1.6 'Segoe UI', 'Microsoft YaHei', sans-serif; color: #eff4f9; }
+    </style>
+  </head>
+  <body>
+    <div id="unity-stage">
+      <canvas id="unity-canvas" width="{{{ WIDTH }}}" height="{{{ HEIGHT }}}" tabindex="-1"></canvas>
+      <div id="loading">
+        <div class="loader-card">
+          <h1 class="loader-title">{{{ PRODUCT_NAME }}}</h1>
+          <p class="loader-subtitle">第一人称放置小游戏</p>
+          <div id="progress-track"><div id="progress-fill"></div></div>
+          <p id="progress-text">正在加载游戏…</p>
+          <p id="loader-message" class="loader-message" hidden></p>
+        </div>
+      </div>
+    </div>
+    <script src="Build/{{{ LOADER_FILENAME }}}"></script>
+    <script>
+      (function () {
+        "use strict";
+
+        var stage = document.getElementById("unity-stage");
+        var canvas = document.getElementById("unity-canvas");
+        var loading = document.getElementById("loading");
+        var progressFill = document.getElementById("progress-fill");
+        var progressText = document.getElementById("progress-text");
+        var loaderMessage = document.getElementById("loader-message");
+
+        // 仅覆盖游戏舞台上的浏览器右键菜单，右键在游戏里用于快速建造。
+        stage.addEventListener("contextmenu", function (event) {
+          event.preventDefault();
+        }, { capture: true });
+
+        // 阻止 Windows 浏览器把单独的 Alt 按键用于激活浏览器菜单；事件仍会继续传给 Unity。
+        function blockBrowserAlt(event) {
+          if (event.key === "Alt" || event.code === "AltLeft" || event.code === "AltRight") {
+            event.preventDefault();
+          }
+        }
+        window.addEventListener("keydown", blockBrowserAlt, { capture: true, passive: false });
+        window.addEventListener("keyup", blockBrowserAlt, { capture: true, passive: false });
+
+        createUnityInstance(canvas, {
+          dataUrl: "Build/{{{ DATA_FILENAME }}}",
+          frameworkUrl: "Build/{{{ FRAMEWORK_FILENAME }}}",
+#if USE_THREADS
+          workerUrl: "Build/{{{ WORKER_FILENAME }}}",
+#endif
+#if USE_WASM
+          codeUrl: "Build/{{{ CODE_FILENAME }}}",
+#endif
+#if MEMORY_FILENAME
+          memoryUrl: "Build/{{{ MEMORY_FILENAME }}}",
+#endif
+#if SYMBOLS_FILENAME
+          symbolsUrl: "Build/{{{ SYMBOLS_FILENAME }}}",
+#endif
+          streamingAssetsUrl: "StreamingAssets",
+          companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
+          productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
+          productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}}
+        }, function (progress) {
+          var percent = Math.round(progress * 100);
+          progressFill.style.width = percent + "%";
+          progressText.textContent = "正在加载游戏… " + percent + "%";
+        }).then(function (instance) {
+          window.buildingGameUnity = instance;
+          loading.classList.add("hidden");
+          window.setTimeout(function () {
+            loading.style.display = "none";
+            canvas.focus();
+          }, 260);
+        }).catch(function (message) {
+          progressText.textContent = "加载失败";
+          loaderMessage.hidden = false;
+          loaderMessage.textContent = "请通过 HTTP 静态服务器访问本页面，不要直接双击 index.html。";
+          console.error("Unity WebGL 加载失败:", message);
+        });
+      }());
+    </script>
+  </body>
+</html>
+

@@ -6,6 +6,8 @@ using UnityEngine;
 /// </summary>
 public class Main : MonoBehaviour
 {
+    private const float WebGLLockGraceSeconds = 0.6f;
+
     [Header("全局初始配置")]
     [SerializeField] private GameConfig config = new GameConfig();
 
@@ -31,6 +33,10 @@ public class Main : MonoBehaviour
     private bool _menuOpen;
     private bool _altHeld;
     private bool _initialized;
+    private bool _webglGateVisible;
+    private bool _webglLockRequestPending;
+    private float _webglLockRequestTime;
+    private int _webglSkipInputFrame = -1;
 
     public GameConfig Config => _runConfig != null ? _runConfig : config;
     public int Width => Config.Width;
@@ -39,7 +45,8 @@ public class Main : MonoBehaviour
     public Vector2Int? SelectedCell => _selectedCell;
     public Vector2Int? PendingCell => _pendingCell;
     public bool IsMenuOpen => _menuOpen;
-    public bool IsCursorFree => _menuOpen || _altHeld;
+    public bool IsCursorFree => _webglGateVisible || _menuOpen || _altHeld;
+    public bool IsWebGLStartGateVisible => _webglGateVisible;
     public bool HasSelectedCell => _selectedCell.HasValue;
     public bool CanBuildSelected => _state != null && _selectedCell.HasValue && _state.CanBuild(_selectedCell.Value);
     public bool CanDemolishSelected => _state != null && _selectedCell.HasValue && _state.CanDemolish(_selectedCell.Value);
@@ -67,6 +74,8 @@ public class Main : MonoBehaviour
 
     private void Start()
     {
+        ConfigureWebGLCursorMode();
+
         if (config == null) config = new GameConfig();
         config.Sanitize();
 
@@ -89,26 +98,110 @@ public class Main : MonoBehaviour
     {
         if (!_initialized) return;
 
-        _altHeld = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
-        ApplyCursor(_menuOpen || _altHeld);
+        if (_webglGateVisible)
+        {
+            _altHeld = false;
+            _pendingCell = null;
+            ApplyCursor(true);
+            RefreshPresentation();
+            return;
+        }
 
-        if (_menuOpen || _altHeld)
+        _altHeld = Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt);
+        bool cursorFree = _menuOpen || _altHeld;
+
+        if (cursorFree)
         {
             // 使用 HUD 或菜单时不从中心准星发起世界交互。
+            _webglLockRequestPending = false;
+            ApplyCursor(true);
             _pendingCell = null;
+            RefreshPresentation();
+            return;
         }
-        else
+
+        if (IsWebGLPlayer())
         {
-            player.AddMouseLook(Input.GetAxis("Mouse X"), Input.GetAxis("Mouse Y"));
+            // 刚点击开始/继续的这一帧不读取视角轴，也不把这次点击当作世界操作。
+            if (_webglSkipInputFrame == Time.frameCount)
+            {
+                _pendingCell = null;
+                RefreshPresentation();
+                return;
+            }
 
-            float horizontal = (Input.GetKey(KeyCode.D) ? 1f : 0f) - (Input.GetKey(KeyCode.A) ? 1f : 0f);
-            float vertical = (Input.GetKey(KeyCode.W) ? 1f : 0f) - (Input.GetKey(KeyCode.S) ? 1f : 0f);
-            player.Move(new Vector2(horizontal, vertical), Time.deltaTime);
+            if (Cursor.lockState != CursorLockMode.Locked)
+            {
+                if (!_webglLockRequestPending)
+                {
+                    _webglLockRequestPending = true;
+                    _webglLockRequestTime = Time.unscaledTime;
+                    ApplyCursor(false);
+                }
+                else if (Time.unscaledTime - _webglLockRequestTime >= WebGLLockGraceSeconds)
+                {
+                    ShowWebGLGate(true);
+                    return;
+                }
 
-            _pendingCell = FindPendingCell();
-            HandleWorldMouseButtons();
+                // 等浏览器真正授予鼠标锁定后，才继续视角与世界输入。
+                _pendingCell = null;
+                RefreshPresentation();
+                return;
+            }
+
+            _webglLockRequestPending = false;
         }
 
+        ApplyCursor(false);
+        player.AddMouseLook(Input.GetAxis("Mouse X"), Input.GetAxis("Mouse Y"));
+
+        float horizontal = (Input.GetKey(KeyCode.D) ? 1f : 0f) - (Input.GetKey(KeyCode.A) ? 1f : 0f);
+        float vertical = (Input.GetKey(KeyCode.W) ? 1f : 0f) - (Input.GetKey(KeyCode.S) ? 1f : 0f);
+        player.Move(new Vector2(horizontal, vertical), Time.deltaTime);
+
+        _pendingCell = FindPendingCell();
+        HandleWorldMouseButtons();
+
+        RefreshPresentation();
+    }
+
+    private static bool IsWebGLPlayer()
+    {
+        return Application.platform == RuntimePlatform.WebGLPlayer;
+    }
+
+    private static void ConfigureWebGLCursorMode()
+    {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        // 让 Unity 的 Cursor.lockState 与浏览器实际状态同步；按 Esc 释放后我们才能检测到。
+        if (IsWebGLPlayer()) WebGLInput.stickyCursorLock = false;
+#endif
+    }
+
+    /// <summary>WebGL 门控遮罩上的点击入口；只能在浏览器的用户手势处理中调用。</summary>
+    public void OnWebGLGatePointerDown()
+    {
+        if (!_initialized || !_webglGateVisible || !IsWebGLPlayer()) return;
+
+        _webglGateVisible = false;
+        _webglLockRequestPending = true;
+        _webglLockRequestTime = Time.unscaledTime;
+        _webglSkipInputFrame = Time.frameCount;
+        _pendingCell = null;
+        if (hud != null) hud.SetWebGLStartGate(false, false);
+        ApplyCursor(false);
+        RefreshPresentation();
+    }
+
+    private void ShowWebGLGate(bool resume)
+    {
+        _webglGateVisible = true;
+        _webglLockRequestPending = false;
+        _pendingCell = null;
+        _altHeld = false;
+        if (hud != null) hud.SetWebGLStartGate(true, resume);
+        ApplyCursor(true);
         RefreshPresentation();
     }
 
@@ -259,7 +352,7 @@ public class Main : MonoBehaviour
 
     public void OpenMenu()
     {
-        if (!_initialized) return;
+        if (!_initialized || _webglGateVisible) return;
         _menuOpen = true;
         _pendingCell = null;
         if (hud != null) hud.SetMenuVisible(true);
@@ -298,7 +391,22 @@ public class Main : MonoBehaviour
         if (hud != null) hud.SetMenuVisible(false);
         ApplyGroundLayout();
         if (player != null) player.ResetToSpawn(_runConfig.playerSpawnCell);
-        ApplyCursor(_altHeld);
+
+        if (IsWebGLPlayer())
+        {
+            _altHeld = false;
+            _webglGateVisible = true;
+            _webglLockRequestPending = false;
+            if (hud != null) hud.SetWebGLStartGate(true, false);
+            ApplyCursor(true);
+        }
+        else
+        {
+            _webglGateVisible = false;
+            _webglLockRequestPending = false;
+            ApplyCursor(_altHeld);
+        }
+
         RefreshPresentation();
     }
 
@@ -391,7 +499,7 @@ public class Main : MonoBehaviour
 
     private void OnApplicationFocus(bool hasFocus)
     {
-        if (hasFocus && _initialized && !_menuOpen && !_altHeld)
+        if (hasFocus && _initialized && !_menuOpen && !_altHeld && !_webglGateVisible)
             ApplyCursor(false);
     }
 

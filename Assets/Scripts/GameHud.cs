@@ -8,6 +8,8 @@ using UnityEngine.UI;
 /// </summary>
 public sealed class GameHud : MonoBehaviour
 {
+    private const string ControlHintText = "WASD 移动   ·   鼠标调整视角   ·   Alt 呼出鼠标   ·   左键选择   ·   右键快速建造";
+
     private static readonly Color PanelColor = new Color32(15, 23, 33, 244);
     private static readonly Color ButtonNeutral = new Color32(39, 55, 72, 255);
     private static readonly Color DividerColor = new Color(1f, 1f, 1f, 0.10f);
@@ -25,17 +27,21 @@ public sealed class GameHud : MonoBehaviour
 
     private Main _game;
     private Font _font;
+    private Font _boldFont;
     private bool _wired;
 
     private GameObject _statusPanel;
     private GameObject _actionPanel;
     private GameObject _menuOverlay;
+    private GameObject _webglStartOverlay;
 
     private Text _goldValue;
     private Text _cellCoord;
     private Text _cellState;
     private Text _buildLabel;
     private Text _demolishLabel;
+    private Text _webglStartTitle;
+    private Text _webglStartSubtitle;
 
     private Button _menuButton;
     private Button _closeButton;
@@ -45,7 +51,7 @@ public sealed class GameHud : MonoBehaviour
 
     private void Awake()
     {
-        _font = FindInterfaceFont();
+        LoadInterfaceFonts();
         EnsureEventSystem();
         BuildInterface();
 
@@ -110,6 +116,22 @@ public sealed class GameHud : MonoBehaviour
         if (_menuOverlay.activeSelf != visible) _menuOverlay.SetActive(visible);
     }
 
+    /// <summary>WebGL 只能在用户手势后申请鼠标锁定，所以先显示覆盖全屏的点击入口。</summary>
+    public void SetWebGLStartGate(bool visible, bool resume)
+    {
+        if (_webglStartOverlay == null) return;
+
+        if (visible)
+        {
+            _webglStartTitle.text = resume ? "点击画面继续" : "点击开始游戏";
+            _webglStartSubtitle.text = resume
+                ? "鼠标已释放，点击画面重新锁定并继续"
+                : "点击后锁定鼠标并开始游玩";
+        }
+
+        if (_webglStartOverlay.activeSelf != visible) _webglStartOverlay.SetActive(visible);
+    }
+
     public void Refresh()
     {
         if (_game == null || _goldValue == null) return;
@@ -152,17 +174,18 @@ public sealed class GameHud : MonoBehaviour
         label.text = content;
     }
 
-    private static Font FindInterfaceFont()
+    private void LoadInterfaceFonts()
     {
-        string[] candidates =
-        {
-            "Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "Noto Sans CJK SC", "Arial"
-        };
+        // WebGL 无法访问用户操作系统字体，字体必须随工程打包（SIL OFL 的 Noto Sans SC）。
+        _font = Resources.Load<Font>("Fonts/NotoSansSC-Regular");
+        _boldFont = Resources.Load<Font>("Fonts/NotoSansSC-Bold");
 
-        Font font = Font.CreateDynamicFontFromOSFont(candidates, 28);
-        if (font == null)
-            font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        return font;
+        if (_font == null)
+        {
+            Debug.LogError("[BuildingGame] 缺少内置字体 Resources/Fonts/NotoSansSC-Regular。");
+            _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        }
+        if (_boldFont == null) _boldFont = _font;
     }
 
     private static void EnsureEventSystem()
@@ -202,10 +225,12 @@ public sealed class GameHud : MonoBehaviour
         BuildTopRightHud(root);
         BuildControlHint(root);
         BuildMenuOverlay(root);
+        BuildWebGLStartGate(root);
 
         _statusPanel.SetActive(false);
         _actionPanel.SetActive(false);
         _menuOverlay.SetActive(false);
+        _webglStartOverlay.SetActive(false);
     }
 
     private void BuildCrosshair(Transform parent)
@@ -306,8 +331,62 @@ public sealed class GameHud : MonoBehaviour
         RectTransform label = NewRect("Label", bar);
         StretchFull(label);
         AddText(label,
-            "WASD 移动   ·   鼠标调整视角   ·   Alt 呼出鼠标   ·   左键选择   ·   右键快速建造",
+            ControlHintText,
             17, SecondaryText, TextAnchor.MiddleCenter);
+    }
+
+    private void BuildWebGLStartGate(Transform parent)
+    {
+        RectTransform overlay = NewRect("WebGLStartOverlay", parent);
+        StretchFull(overlay);
+        Image overlayBackground = AddImage(overlay, new Color(0.015f, 0.025f, 0.035f, 0.82f));
+        overlayBackground.raycastTarget = true;
+
+        PointerDownTrigger trigger = overlay.gameObject.AddComponent<PointerDownTrigger>();
+        trigger.Pressed = HandleWebGLGatePressed;
+        _webglStartOverlay = overlay.gameObject;
+
+        RectTransform panel = NewRect("StartPanel", overlay);
+        Pin(panel, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(780f, 346f));
+        Image panelBackground = AddImage(panel, new Color32(20, 30, 42, 255));
+        AddOutline(panelBackground, PanelEdgeColor);
+
+        RectTransform accent = NewRect("Accent", panel);
+        Pin(accent, new Vector2(0f, 1f), new Vector2(0f, 1f), Vector2.zero, new Vector2(780f, 4f));
+        AddImage(accent, GoldColor);
+
+        RectTransform eyebrow = NewRect("Eyebrow", panel);
+        Pin(eyebrow, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -30f), new Vector2(700f, 24f));
+        AddText(eyebrow, "第一人称放置小游戏", 17, GoldColor, TextAnchor.MiddleCenter, FontStyle.Bold);
+
+        RectTransform title = NewRect("Title", panel);
+        Pin(title, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -60f), new Vector2(680f, 62f));
+        _webglStartTitle = AddText(title, "点击开始游戏", 44, PrimaryText, TextAnchor.MiddleCenter, FontStyle.Bold);
+
+        RectTransform subtitle = NewRect("Subtitle", panel);
+        Pin(subtitle, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -122f), new Vector2(680f, 28f));
+        _webglStartSubtitle = AddText(subtitle, "点击后锁定鼠标并开始游玩", 19, SecondaryText, TextAnchor.MiddleCenter);
+
+        RectTransform divider = NewRect("Divider", panel);
+        Pin(divider, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -162f), new Vector2(660f, 1f));
+        AddImage(divider, DividerColor);
+
+        RectTransform controls = NewRect("Controls", panel);
+        Pin(controls, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -186f), new Vector2(660f, 26f));
+        AddText(controls, "WASD 移动   ·   鼠标调整视角   ·   Alt 呼出鼠标", 19, SecondaryText, TextAnchor.MiddleCenter);
+
+        RectTransform mouse = NewRect("MouseActions", panel);
+        Pin(mouse, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -220f), new Vector2(660f, 30f));
+        AddText(mouse, "左键选择   ·   右键快速建造", 21, GoldColor, TextAnchor.MiddleCenter, FontStyle.Bold);
+
+        RectTransform footer = NewRect("Footer", panel);
+        Pin(footer, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -272f), new Vector2(700f, 24f));
+        AddText(footer, "按 Esc 可释放鼠标锁定", 16, SecondaryText, TextAnchor.MiddleCenter);
+    }
+
+    private void HandleWebGLGatePressed()
+    {
+        if (_game != null) _game.OnWebGLGatePointerDown();
     }
 
     private void BuildMenuOverlay(Transform parent)
@@ -390,9 +469,10 @@ public sealed class GameHud : MonoBehaviour
     private Text AddText(RectTransform rect, string content, int fontSize, Color color, TextAnchor alignment, FontStyle style = FontStyle.Normal)
     {
         Text text = rect.gameObject.AddComponent<Text>();
-        text.font = _font;
+        // 只保留“常规/粗体”两种需求，分别使用随工程打包的静态字重，避免依赖操作系统合成。
+        text.font = style == FontStyle.Bold ? _boldFont : _font;
         text.fontSize = fontSize;
-        text.fontStyle = style;
+        text.fontStyle = FontStyle.Normal;
         text.color = color;
         text.alignment = alignment;
         text.text = content;

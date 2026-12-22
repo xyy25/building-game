@@ -73,6 +73,18 @@
 
 `CellOutline.prefab` 是只有 12 条边线的 1×1×1 空心立方体，由两个 `LineRenderer` 实例分别应用红色与黄色材质。同一格既是选中格又是待操作格时只显示黄色。
 
+## WebGL 发布准备
+
+WebGL 访问限制相关的适配已提前完成，但尚未执行实际 WebGL 构建，当前也没有生成 `Builds/WebGL` 产物。
+
+- **内置字库**：`Assets/Resources/Fonts/NotoSansSC-Regular.ttf` 与 `NotoSansSC-Bold.ttf` 是 Noto Sans SC 的静态字重子集（SIL OFL 1.1，许可见 `OFL-NotoSansSC.txt`）。`GameHud` 通过 Resources 加载它们，不再调用 `Font.CreateDynamicFontFromOSFont`；浏览器中没有系统字体也不会丢字。
+- **WebGL 点击门控**：WebGL 构建启动时先显示“点击开始游戏”遮罩，只有在用户按下遮罩后才请求鼠标锁定。浏览器按 Esc 或鼠标锁定未被授予时，会显示“点击画面继续”；按住 Alt 解锁、松开重新锁定仍保留，若浏览器拒绝无手势的重锁则同样回退到点击继续。该逻辑只在实际 WebGL 平台启用，Editor / Windows 原流程不变。
+- **浏览器输入拦截**：自定义模板 `Assets/WebGLTemplates/BuildingGame/index.html` 在画布区域阻止右键上下文菜单，并阻止 Alt 激活浏览器菜单；它同时提供全视口画布和中文加载页。
+- **发布设置**：`PlayerSettings.WebGL.compressionFormat = Gzip`、`decompressionFallback = true`、`dataCaching = true`、`threadsSupport = false`、`template = PROJECT:BuildingGame`。
+- **Editor 工具**：`Assets/Editor/BuildingGameBuild.cs` 提供菜单 **Tools > Building Game > Configure WebGL Settings** 和 **Build WebGL**。构建动作会保存场景、确认 `MainScene` 在 Build Settings、切到 WebGL、清理 `Builds/WebGL` 后调用 `BuildPipeline.BuildPlayer`，并检查 `BuildReport` 是否为成功。
+
+实际构建完成后，应对 `Builds/WebGL` 目录启动 HTTP 静态服务器（不能直接 `file://` 打开），再在桌面 Chrome / Edge 中验证中文、右键、Alt 和光标锁定流程。
+
 ## 主要文件
 
 - `Assets/Scripts/Main.cs`：场景编排、输入、状态刷新、重置。
@@ -81,8 +93,12 @@
 - `Assets/Scripts/CellTargeting.cs`：中心射线与 `y=0` 平面的求交判定。
 - `Assets/Scripts/FirstPersonPlayer.cs`：第一人称移动和俯仰。
 - `Assets/Scripts/GameHud.cs`：运行时构建 Canvas、HUD、菜单和按钮状态。
+- `Assets/Scripts/PointerDownTrigger.cs`：WebGL 点击开始遮罩的按下事件转发。
 - `Assets/Scripts/CellOutlineView.cs`：线框材质与显隐。
 - `Assets/Editor/BuildingGameSetup.cs`：可重复执行的场景/Prefab/材料装配工具。
+- `Assets/Editor/BuildingGameBuild.cs`：WebGL 发布设置与构建入口。
+- `Assets/Resources/Fonts/`：内置 Noto Sans SC 字体子集、许可证及说明。
+- `Assets/WebGLTemplates/BuildingGame/`：静态网页模板。
 - `Assets/Prefabs/Building.prefab`、`Assets/Prefabs/CellOutline.prefab`。
 
 如需重建生成内容，关闭 Play Mode 后执行菜单 **Tools > Building Game > Rebuild Scene Setup**。该工具会重建生成的 Prefab/材质并将 `GameRoot` 配置恢复默认值。
@@ -99,3 +115,4 @@
 - 菜单：打开时释放鼠标并在屏幕中心显示含 `×` 的弹窗；`×` 关闭后重新锁定，不改变选中。
 - 重置：清空建筑、金币回到 180、玩家回到出生格、视角回到初始俯角、Ground 恢复、菜单/选中/HUD 隐藏、鼠标重新锁定。
 - Ground 动态计算：将地图改为 4×3 并重置后，Ground 位置为 `(2,0,1.5)`、缩放为 `(0.4,1,0.3)`、包围盒尺寸为 4×3。
+- 内置字体回归：Editor 下两个字体资源可加载，HUD 文本使用 NotoSansSC-Regular / NotoSansSC-Bold；选中、建造、重置流程正常，且 WebGL 点击门控不会在 Editor 中显示。
